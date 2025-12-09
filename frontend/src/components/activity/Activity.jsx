@@ -1,0 +1,94 @@
+import { lazy, Suspense, useEffect, useState } from "react";
+import ActivityLoader from "./ActivityLoader";
+const AfkCard = lazy(() => import("./AfkCard"));
+const ActiveCard = lazy(() => import("./ActiveCard"));
+
+const Activity = () => {
+	const [activity, setActivity] = useState(null);
+	const [isReady, setIsReady] = useState(false);
+	useEffect(() => {
+		let ws;
+		let heartbeatInterval;
+		let reconnectTimeout;
+
+		const connect = () => {
+			ws = new WebSocket("wss://api.lanyard.rest/socket");
+
+			ws.onopen = () => {
+				ws.send(
+					JSON.stringify({
+						op: 2,
+						d: {
+							subscribe_to_id: `${import.meta.env.VITE_ACTIVITY_ID}`,
+						},
+					}),
+				);
+			};
+
+			ws.onmessage = (event) => {
+				const data = JSON.parse(event.data);
+
+				// Heartbeat
+				if (data.op === 1 && data.d?.heartbeat_interval) {
+					clearInterval(heartbeatInterval);
+					heartbeatInterval = setInterval(() => {
+						if (ws.readyState === WebSocket.OPEN) {
+							ws.send(JSON.stringify({ op: 3 }));
+						}
+					}, data.d.heartbeat_interval);
+				}
+
+				// Activity
+				if (data.t === "INIT_STATE" || data.t === "PRESENCE_UPDATE") {
+					const latestActivity = data.d.activities.find(
+						(activity) =>
+							activity.application_id === "383226320970055681",
+					);
+					setActivity(latestActivity ?? null);
+					setIsReady(true);
+				}
+			};
+
+			ws.onclose = () => {
+				clearInterval(heartbeatInterval);
+				reconnectTimeout = setTimeout(connect, 5000);
+			};
+
+			ws.onerror = () => {
+				ws.close(); // Force close so that onclose triggers reconnect
+			};
+		};
+
+		connect();
+
+		return () => {
+			ws.close();
+			clearInterval(heartbeatInterval);
+			clearTimeout(reconnectTimeout);
+		};
+	}, []);
+
+	return (
+		<div className="mx-auto mt-8 flex max-w-screen-2xl flex-col items-center justify-center px-3 text-center md:px-10">
+			<h2 className="text-2xl font-semibold text-white lg:text-3xl">
+				Live Peek into My World
+			</h2>
+
+			<p className="mt-2 mb-6 text-gray-200 max-lg:text-sm lg:mt-1">
+				Whether I’m writing code, editing a code file, or just staring at my
+				screen — it all shows up here. <br className="max-md:hidden" /> And yes,
+				it’s actually live.
+			</p>
+
+			{!isReady ? (
+				<ActivityLoader />
+			) : (
+				<Suspense fallback={<ActivityLoader />}>
+					{activity ? <ActiveCard activity={activity} /> : <AfkCard />}
+				</Suspense>
+			)}
+		</div>
+	);
+};
+
+export default Activity;
